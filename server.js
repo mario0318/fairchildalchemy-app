@@ -211,6 +211,13 @@ export function createApp() {
     })
   );
 
+  // Consolidate the alternate www and index.html copies into the canonical URL.
+  app.get(['/', '/index.html'], (req, res, next) => {
+    const host = String(req.headers.host || '').toLowerCase().split(':')[0];
+    if (host !== 'www.fairchildalchemy.com' && req.path !== '/index.html') return next();
+    const query = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
+    return res.redirect(301, 'https://fairchildalchemy.com/' + query);
+  });
   app.get(['/', '/index.html', '/advertising-privacy.html'], (req, res) => {
     const file = req.path === '/advertising-privacy.html' ? 'advertising-privacy.html' : 'index.html';
     const html = fs.readFileSync(path.join(__dirname, 'public', file), 'utf8');
