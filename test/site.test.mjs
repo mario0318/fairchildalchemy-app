@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
+import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../server.js';
 
@@ -56,6 +57,12 @@ test('server responds with homepage, health, and data', async () => {
     assert.match(homeHtml, /US shipping address/);
     assert.match(homeHtml, /rel="canonical" href="https:\/\/fairchildalchemy.com\/"/);
 
+    const indexAlias = await fetch(baseUrl + '/index.html?ref=test', {redirect:'manual'});
+    assert.equal(indexAlias.status, 301);
+    assert.equal(indexAlias.headers.get('location'), 'https://fairchildalchemy.com/?ref=test');
+    const wwwAlias = await new Promise((resolve,reject)=>{ const req=http.get(baseUrl,{headers:{host:'www.fairchildalchemy.com'}},res=>{res.resume();resolve(res)});req.on('error',reject); });
+    assert.equal(wwwAlias.statusCode,301);
+    assert.equal(wwwAlias.headers.location,'https://fairchildalchemy.com/');
     const ads = await fetch(`${baseUrl}/ads.txt`);
     assert.equal(ads.status, 200);
     assert.match(ads.headers.get('content-type'), /text\/plain/);
