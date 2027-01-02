@@ -1,6 +1,7 @@
 import express from 'express';
 import helmet from 'helmet';
 import advertisingHtml from './ad-security.cjs';
+import { createStock, isLimited } from './stock.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -64,8 +65,11 @@ async function sendContactEmail(entry) {
   return { sent: true };
 }
 
-function getCatalogItem(productId) {
-  const catalog = JSON.parse(fs.readFileSync(path.join(__dirname, 'data', 'fairchild.json'), 'utf8'));
+function readCatalog() {
+  return JSON.parse(fs.readFileSync(path.join(__dirname, 'data', 'fairchild.json'), 'utf8'));
+}
+
+function getCatalogItem(catalog, productId) {
   for (const category of catalog.categories || []) {
     const item = (category.items || []).find(product => product.id === productId);
     if (item) return { item, category };
@@ -113,6 +117,8 @@ async function createCheckoutSession(req, item, category) {
     'payment_intent_data[metadata][fairchild_item_id]': item.id,
     'payment_intent_data[metadata][fairchild_category]': category.id
   });
+  // Stripe's minimum is 30 minutes. Keeps an old tab from buying a piece that sold since.
+  if (isLimited(item)) params.set('expires_at', String(Math.floor(Date.now() / 1000) + 31 * 60));
   appendBrandingParams(params);
 
   const response = await fetch('https://api.stripe.com/v1/checkout/sessions', {
@@ -135,6 +141,7 @@ async function createCheckoutSession(req, item, category) {
 
 export function createApp() {
   const app = express();
+  const stock = createStock();
 
   app.disable('x-powered-by');
   app.set('trust proxy', true);
@@ -175,10 +182,15 @@ export function createApp() {
 
   app.post('/api/checkout-session', async (req, res) => {
     const productId = sanitize(req.body?.product_id);
-    const match = getCatalogItem(productId);
+    const catalog = readCatalog();
+    const match = getCatalogItem(catalog, productId);
     if (!match) return res.status(404).json({ ok: false, error: 'Product not found.' });
 
     try {
+      const stripeReady = process.env.STRIPE_SECRET || process.env.STRIPE_SECRET_KEY;
+      if (stripeReady && isLimited(match.item) && await stock.remaining(catalog, match.item) === 0) {
+        return res.status(409).json({ ok: false, sold_out: true, error: `${match.item.name} is sold out.` });
+      }
       const session = await createCheckoutSession(req, match.item, match.category);
       if (!session.ok) return res.status(session.status).json({ ok: false, error: session.error });
       res.json({ ok: true, url: session.url, id: session.id });
@@ -229,6 +241,17 @@ export function createApp() {
       extensions: ['html']
     })
   );
+  app.get('/data/fairchild.json', async (_req, res, next) => {
+    try {
+      const live = await stock.withLiveCounts(readCatalog());
+      res.setHeader('Cache-Control', 'no-cache');
+      res.json(live);
+    } catch (error) {
+      // Still show the catalog. Checkout does its own stock check.
+      console.error('[STOCK_ERROR]', error.message);
+      next();
+    }
+  });
   app.use('/data', express.static(path.join(__dirname, 'data')));
 
   app.get('/healthz', (_req, res) => {

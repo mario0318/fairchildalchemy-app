@@ -158,6 +158,20 @@ function setCarouselSlide(idx) {
   carouselNext.hidden = !showNav;
 }
 
+// ─── Stock ────────────────────────────────────────────────────────────────────
+function isSoldOut(item) {
+  return item.status === 'limited' && item.units_available === 0;
+}
+
+function disablePurchase(label) {
+  purchaseLink.href = '#';
+  purchaseLink.style.pointerEvents = 'none';
+  purchaseLink.style.opacity = '0.4';
+  purchaseLink.setAttribute('aria-disabled', 'true');
+  purchaseLink.removeAttribute('aria-busy');
+  purchaseLink.textContent = label;
+}
+
 // ─── Modal ────────────────────────────────────────────────────────────────────
 function openModal(item, categoryName, categorySymbol) {
   modalItem = { ...item, _symbol: categorySymbol };
@@ -170,7 +184,7 @@ function openModal(item, categoryName, categorySymbol) {
 
   // Badge
   if (item.status === 'limited' && item.units_available != null) {
-    modalBadge.textContent = `${item.units_available} of ${item.units_total} remaining`;
+    modalBadge.textContent = isSoldOut(item) ? 'Sold out' : `${item.units_available} of ${item.units_total} remaining`;
     modalBadge.hidden = false;
   } else {
     modalBadge.hidden = true;
@@ -217,16 +231,16 @@ function openModal(item, categoryName, categorySymbol) {
 
   // Purchase panel
   purchaseDesc.textContent = `${item.name} — $${item.price.toFixed(2)}`;
-  if (item.stripe_payment_link) {
+  if (isSoldOut(item)) {
+    disablePurchase('Sold out');
+  } else if (item.stripe_payment_link) {
+    purchaseLink.removeAttribute('aria-disabled');
     purchaseLink.href = item.stripe_payment_link;
     purchaseLink.style.pointerEvents = '';
     purchaseLink.style.opacity = '';
     purchaseLink.textContent = 'Proceed to Secure Checkout →';
   } else {
-    purchaseLink.href = '#';
-    purchaseLink.style.pointerEvents = 'none';
-    purchaseLink.style.opacity = '0.4';
-    purchaseLink.textContent = 'Payment link coming soon';
+    disablePurchase('Payment link coming soon');
   }
 
   // Reset form
@@ -306,7 +320,7 @@ function renderCategories(data) {
       // Limit badge
       const limitBadge = pNode.querySelector('.product-limit-badge');
       if (item.status === 'limited' && item.units_available != null) {
-        limitBadge.textContent = `${item.units_available} left`;
+        limitBadge.textContent = isSoldOut(item) ? 'Sold out' : `${item.units_available} left`;
         limitBadge.hidden = false;
       } else {
         limitBadge.hidden = true;
@@ -474,6 +488,13 @@ purchaseLink.addEventListener('click', async e => {
       body: JSON.stringify({ product_id: modalItem.id })
     });
     const json = await res.json().catch(() => ({}));
+    if (json.sold_out) {
+      // Don't fall through to the backup link for a piece that's gone.
+      modalBadge.textContent = 'Sold out';
+      disablePurchase('Sold out');
+      showToast(json.error);
+      return;
+    }
     if (!res.ok || !json.url) throw new Error(json.error || 'Checkout unavailable.');
     setClaimed(modalItem.id, 'claimed');
     window.location.href = json.url;
